@@ -90,7 +90,7 @@ and no Keygrip here — the refresh cookie belongs to the authorization services
 what writes the session this one reads.
 
 `start()` additionally arms the antivirus (`initClamScan()`) before the server is built, so the
-integration project needs **clamd listening on `/var/run/clamav/clamd.ctl`** on top of the two
+integration project needs **clamd listening on `/var/run/clamav/clamd.ctl`** (or on the socket `CLAMD_SOCKET` names, as CI does with its own container) on top of the two
 datasources. A missing clamd is a boot failure by design — an upload must never reach disk
 unscanned — and the unit project covers that failure path with a mock.
 
