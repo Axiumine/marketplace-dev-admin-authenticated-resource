@@ -39,15 +39,13 @@ red means the work is not done, not that the number is wrong.
 | Local test run | `vitest.config.mts` → `test.coverage.thresholds` | `yarn test:cov` exits non-zero if any metric < 100% |
 | Coverage file audit | `scripts/coverage-audit.mjs` | the same `yarn test:cov` exits non-zero if a source file `coverage.include` gates is absent from the report and unnamed |
 | Local mutation run | `stryker.config.mjs` → `thresholds.break` | `yarn test:mutation` exits non-zero if the score < 100 |
-| Git `pre-commit` | `.githooks/pre-commit` | blocks the commit if `yarn typecheck`, `yarn test:cov` **or** the Qodana scan fails |
-| Git `pre-push` | `.githooks/pre-push` | blocks the push if `yarn lint:check`, `yarn typecheck`, `yarn test:cov`, `yarn test:mutation` **or** the Qodana scan fails |
+| CI `gates` job | `.github/workflows/gates.yml` | fails if `yarn lint:check`, `yarn typecheck`, `yarn test:cov` **or** `yarn test:mutation` fails |
+| Git `pre-commit` / `pre-push` | `.githooks/` | type check (`pre-commit` also lints the staged files): no tests, coverage, mutation or Qodana |
 
 The coverage layers read the same coverage run (vitest, v8 provider, lcov → `coverage/lcov.info`,
 `coverage.include` over `src/**/*.mts`). Change coverage config in `vitest.config.mts` only.
-There is no `qodana.yaml` in this service yet; when one is added it gets the same
-`failureConditions.testCoverageThresholds` (`total`/`fresh` = 100) as the logout service — Qodana
-has no mutation gate of its own, so `pre-push` stays the only place the mutation score is
-enforced.
+`qodana.yaml` carries `failureConditions.testCoverageThresholds` (`total`/`fresh` = 100). Qodana has no mutation
+gate of its own, so the CI `gates` job is the only place the mutation score is enforced.
 
 ⚠️ **`coverage.include` is the whole reason those thresholds mean anything.** The v8 provider
 reports only the files a test actually `import`-ed, so without it a source file no suite loads is
@@ -70,14 +68,11 @@ beside the named one, in silence, with the run still green, which is the failure
 to catch. **Never widen a `coverage.exclude` entry to make a red run green:** give the file a
 test, or name it with the reason it can never have one.
 
-Both hooks run the scan on purpose. `git merge --no-ff` never fires `pre-commit` — git runs that
-hook for `git commit` only — so the merge commit, the one revision that reaches `origin`, is the
-single commit no pre-commit scan ever sees. And Qodana Cloud files each report under the branch
-it ran on, so a repo scanned only at commit time never produces a `main`-tagged report to
-baseline against. Each hook hands `qodana.sh` `SKIP_TESTS=1`, reusing the `coverage/lcov.info`
-its own coverage step just wrote rather than letting the script regenerate it with a test run
-whose failure it swallows. `SKIP_QODANA=1` skips the scan alone; the coverage and mutation gates
-stay.
+Qodana runs once per release (2026-12-23): the `qodana` job of `.github/workflows/gates.yml`, on a `v*` tag, after
+`gates`, reading the `coverage/lcov.info` that job uploaded. It takes `QODANA_TOKEN` from Infisical (project
+`marketplace`, folder `/<repo name>`) with the job's OIDC token. No hook runs it. For a manual scan, put a
+`QODANA_TOKEN` in `.env` or export it, run `yarn test:cov`, then `SKIP_TESTS=1 ./qodana.sh`: the script alone
+regenerates coverage and swallows a test failure.
 
 ## Two projects, one coverage report
 
@@ -105,9 +100,10 @@ sources' own `dotenv.config()`). It overrides only the keyspace prefix
 ACL-allowed `marketplaceDev:itest:` stem), and `PORT=0` (ephemeral). Run just one
 side with `yarn test:unit` / `yarn test:integration`.
 
-Consequence: the coverage gate — and therefore `pre-push` — needs Redis, MongoDB and clamd
+Consequence: the coverage gate — and therefore any local `yarn test:cov` — needs Redis, MongoDB and clamd
 reachable. That is intentional: 100% here means the server was really booted and really talked
-to all three, not that a mock returned the expected value.
+to all three, not that a mock returned the expected value. CI starts
+throwaway Redis and MongoDB for it (`.github/tools/ci-datastores.sh`).
 
 **The integration suite never writes to MongoDB.** It seeds and deletes its own access sessions
 inside the isolated Redis namespace, and touches MongoDB only through `shopOwnersStats`
@@ -130,7 +126,7 @@ The same split is why error assertions match on `.message` rather than `instance
 
 ## Enabling the hook
 
-The `pre-push` hook lives in `.githooks/` (tracked in git). It is activated by:
+The git hooks live in `.githooks/` (tracked in git). They are activated by:
 
 ```bash
 git config core.hooksPath .githooks
@@ -241,7 +237,7 @@ matcher, or a `describe` block that never checked a mock's call count at all. Ev
 than just call presence — that specificity is what keeps mutants from surviving quietly inside
 an already-green suite.
 
-Current state (measured by `yarn test:mutation`, which `pre-push` runs): **every tested mutant
+Current state (measured by `yarn test:mutation`, which CI runs): **every tested mutant
 killed, 0 survived**, score 100.00, ~25 s. The instrumented and ignored totals move with the source,
 so read them off the run rather than from here; the ignored ones are exactly those excluded by the
 `// Stryker disable next-line`/`// Stryker disable all` directives already documented above (the
@@ -255,4 +251,4 @@ yarn test:cov       # coverage + threshold check (the source of truth)
 yarn test:mutation  # Stryker; report at reports/mutation/mutation.html
 ```
 
-`git push` runs both, in that order, and blocks on either.
+CI (`.github/workflows/gates.yml`) runs both on every pull request and blocks on either.
