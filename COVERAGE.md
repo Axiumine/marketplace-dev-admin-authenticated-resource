@@ -251,4 +251,4 @@ yarn test:cov       # coverage + threshold check (the source of truth)
 yarn test:mutation  # Stryker; report at reports/mutation/mutation.html
 ```
 
-CI (`.github/workflows/gates.yml`) runs both on every pull request and blocks on either.
+CI (`.github/workflows/gates.yml`) runs both on a `v*.*.*` release tag only (ADR-064) and blocks on either.
